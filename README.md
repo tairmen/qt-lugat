@@ -2,9 +2,15 @@
 
 ## Text translation (experimental)
 
-Requires Node.js 18+ and `OPENAI_API_KEY` in the ignored `.env` file.
-`OPENAI_MODEL` defaults to `gpt-4.1`; quality on Crimean Tatar must be
-reviewed by a native speaker before a broad release.
+Requires Node.js 18+ and `OPENAI_API_KEY` and/or `OPENCODE_API_KEY` in the ignored
+`.env` file. OpenAI is tried first when `OPENAI_API_KEY` is set; if OpenAI fails
+(HTTP error such as 401/403/429/5xx, quota/balance exhaustion, network error or
+timeout, or incomplete output) and `OPENCODE_API_KEY` is set, the bot automatically
+falls back to OpenCode Go. `OPENAI_MODEL` defaults to `gpt-4.1` and `OPENCODE_MODEL`
+defaults to `gpt-6-luna`; `OPENCODE_THINKING_BUDGET` defaults to `1024` thinking
+tokens (keeps reasoning short while improving translation accuracy; set to `0` to
+disable thinking). Quality on Crimean Tatar must be reviewed by a native
+speaker before a broad release.
 
 - `/text crh` selects Russian → Crimean Tatar in Latin script.
 - `/text ru` selects Crimean Tatar → Russian.
@@ -13,8 +19,13 @@ reviewed by a native speaker before a broad release.
 - `/translate <word>` always performs dictionary lookup.
 
 Mode is per user per chat, stored in memory and resets on restart. Text is sent
-to OpenAI Responses API with `store: false`, together with up to 25 relevant
-dictionary entries (10,000-character glossary budget). The glossary currently
+to OpenAI Responses API with `store: false` — or, when falling back to OpenCode Go,
+to `https://opencode.ai/inference/go/anthropic/v1/messages` with a bounded `thinking`
+budget plus a custom `User-Agent` and a stable per-user
+`x-opencode-session` header — together with up to 25 relevant
+dictionary entries (10,000-character glossary budget). Go usage is
+subject to OpenCode Go's coding-traffic policy and 5-hour/weekly/monthly allowance
+limits (and to workspace balance charges if **Use balance** is enabled). The glossary currently
 matches exact headwords and phrases up to five words, without lemmatization or
 Cyrillic-to-Latin conversion. Missing forms are handled by the model. Dictionary
 data is refreshed every minute; cached results include the selected glossary

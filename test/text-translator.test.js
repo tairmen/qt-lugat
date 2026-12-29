@@ -74,6 +74,79 @@ test('busy users cannot submit concurrent paid requests; network failure release
   await assert.rejects(first, error => !error.message.includes('private') && /позже/.test(error.message));
 });
 
+test('falls back to OpenCode Go when OpenAI fails and only returns text blocks', async () => {
+  let clock = 100000;
+  const urls = [];
+  const translator = createTextTranslator({ apiKey: 'openai-test', opencodeApiKey: 'go-test',
+    opencodeModel: 'qwen3.8-flash', now: () => clock, loadDictionary: async () => entries,
+    fetchImpl: async (url, options) => {
+      urls.push(url);
+      if (url === 'https://api.openai.com/v1/responses') return { ok: false, status: 401 };
+      assert.equal(url, 'https://opencode.ai/inference/go/anthropic/v1/messages');
+      assert.equal(options.headers.Authorization, 'Bearer go-test');
+      assert.equal(options.headers['User-Agent'], 'lugat-bot/1.0');
+      assert.ok(options.headers['x-opencode-session']);
+      const body = JSON.parse(options.body);
+      assert.equal(body.model, 'qwen3.8-flash');
+      assert.deepEqual(body.thinking, { type: 'enabled', budget_tokens: 1024 });
+      assert.equal(body.max_tokens, 4096);
+      assert.ok(body.system.includes('Crimean Tatar'));
+      assert.equal(JSON.parse(body.messages[0].content).text, 'яблоко');
+      return { ok: true, json: async () => ({ type: 'message', stop_reason: 'end_turn', content: [
+        { type: 'thinking', thinking: 'internal reasoning' },
+        { type: 'text', text: 'alma' }
+      ] }) };
+    }
+  });
+  const input = { text: 'яблоко', target: 'crh', userId: 1 };
+  const first = await translator.translate({ ...input, details: true });
+  assert.equal(first.result, 'alma');
+  assert.equal(first.model, 'qwen3.8-flash');
+  assert.equal(first.cached, false);
+  assert.ok(!first.result.includes('internal reasoning'));
+  clock += 11000;
+  assert.equal(await translator.translate(input), 'alma');
+  assert.deepEqual(urls, [
+    'https://api.openai.com/v1/responses',
+    'https://opencode.ai/inference/go/anthropic/v1/messages'
+  ]);
+});
+
+test('works with only OpenCode Go configured and falls back on network errors', async () => {
+  const urls = [];
+  const goOnly = createTextTranslator({ apiKey: '', opencodeApiKey: 'go-only', opencodeThinkingBudget: 0,
+    loadDictionary: async () => [],
+    fetchImpl: async (url, options) => {
+      urls.push(url);
+      const body = JSON.parse(options.body);
+      assert.equal(body.model, 'gpt-6-luna');
+      assert.deepEqual(body.thinking, { type: 'disabled' });
+      return { ok: true, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] }) };
+    } });
+  assert.equal(await goOnly.translate({ text: 'hi', target: 'crh', userId: 1 }), 'ok');
+  assert.deepEqual(urls, ['https://opencode.ai/inference/go/anthropic/v1/messages']);
+
+  let calls = 0;
+  const both = createTextTranslator({ apiKey: 'openai-test', opencodeApiKey: 'go-test', loadDictionary: async () => [],
+    fetchImpl: async url => {
+      calls++;
+      if (url === 'https://api.openai.com/v1/responses') throw new Error('socket hang up');
+      return { ok: true, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'fallback ok' }] }) };
+    } });
+  assert.equal(await both.translate({ text: 'hi', target: 'crh', userId: 1 }), 'fallback ok');
+  assert.equal(calls, 2);
+});
+
+test('throws a safe error when every configured provider fails', async () => {
+  const translator = createTextTranslator({ apiKey: 'openai-test', opencodeApiKey: 'go-test',
+    loadDictionary: async () => [], fetchImpl: async url => {
+      if (url === 'https://api.openai.com/v1/responses') return { ok: false, status: 429 };
+      return { ok: true, json: async () => ({ stop_reason: 'max_tokens', content: [{ type: 'text', text: 'cut' }] }) };
+    } });
+  await assert.rejects(translator.translate({ text: 'hi', target: 'ru', userId: 1 }),
+    error => error.name === 'Error' && /полный перевод/.test(error.message) && !error.message.includes('cut'));
+});
+
 test('Telegram mode isolates users, accepts multiline text, and restores dictionary', async () => {
   const commands = [];
   const messages = [];
