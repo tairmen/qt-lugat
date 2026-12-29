@@ -12,11 +12,16 @@ tokens (keeps reasoning short while improving translation accuracy; set to `0` t
 disable thinking). Quality on Crimean Tatar must be reviewed by a native
 speaker before a broad release.
 
-- `/text crh` selects Russian → Crimean Tatar in Latin script.
-- `/text ru` selects Crimean Tatar → Russian.
-- `/text crh Я читаю книгу.` translates immediately and selects that mode.
-- `/dictionary` returns subsequent messages to dictionary lookup.
-- `/translate <word>` always performs dictionary lookup.
+- By default, users can **just send text without any command**: direction is detected
+  automatically (Cyrillic letters → Russian → Crimean Tatar `crh`; otherwise Latin
+  letters → Crimean Tatar → Russian `ru`). Text without letters and commands are
+  not sent to the model.
+- `/text crh` locks Russian → Crimean Tatar in Latin script for subsequent messages.
+- `/text ru` locks Crimean Tatar (Latin or Cyrillic) → Russian for subsequent messages.
+- `/text crh Я читаю книгу.` translates immediately and locks that direction.
+- `/text` resets back to automatic direction detection.
+- `/dictionary` switches subsequent plain messages to PostgreSQL dictionary lookup.
+- `/translate <word>` always performs dictionary lookup regardless of mode.
 
 Mode is per user per chat, stored in memory and resets on restart. Text is sent
 to OpenAI Responses API with `store: false` — or, when falling back to OpenCode Go,

@@ -1,6 +1,10 @@
 const { randomUUID } = require('node:crypto');
 
-const HELP = 'Перевод текста (экспериментальный):\n/text crh — русский → крымскотатарский (латиница)\n/text ru — крымскотатарский → русский\nМожно добавить текст после команды.\n/dictionary — вернуться к словарю.\nДо 2000 символов. Текст передаётся в сервис машинного перевода (OpenAI, при сбое — OpenCode Go / GPT) и сохраняется в истории для проверки администратором; перевод может содержать ошибки.';
+const HELP = 'Перевод текста (экспериментальный):\nПросто отправьте текст — направление определится автоматически: кириллица → крымскотатарский (латиница), латиница → русский.\n/text crh — закрепить направление русский → крымскотатарский\n/text ru — закрепить направление крымскотатарский → русский (также для крымскотатарского кириллицей)\nМожно добавить текст сразу после команды. /text — вернуть автоопределение.\n/dictionary — перейти в режим словаря (поиск слов по базе без машинного перевода).\n/translate <слово> — поиск по словарю в любом режиме.\nДо 2000 символов. Текст передаётся в сервис машинного перевода (OpenAI, при сбое — OpenCode Go / GPT) и сохраняется в истории для проверки администратором; перевод может содержать ошибки.';
+
+function detectDirection(text) {
+  return /[\u0400-\u04FF]/.test(text) ? 'crh' : 'ru';
+}
 
 function registerTextMode({ bot, translator, logReport, pool, history }) {
   const modes = new Map();
@@ -52,15 +56,19 @@ function registerTextMode({ bot, translator, logReport, pool, history }) {
 
   bot.onText(/^\/text(?:@\w+)?(?:\s+(crh|ru))?(?:\s+([\s\S]+))?$/i, guard(async (message, match) => {
     const target = match[1]?.toLowerCase();
-    if (!target) return send(message.chat.id, HELP);
+    if (!target) {
+      modes.delete(key(message));
+      return send(message.chat.id, `${HELP}\n\nВключено автоопределение направления — просто отправьте текст.`);
+    }
     if (modes.size >= 10000) modes.delete(modes.keys().next().value);
     modes.set(key(message), target);
     if (match[2]) return translate(message, match[2], target);
     return send(message.chat.id, `${HELP}\n\nВыбрано: ${target === 'crh' ? 'на крымскотатарский' : 'на русский'}. Отправьте текст.`);
   }));
   bot.onText(/^\/dictionary(?:@\w+)?$/i, guard(async message => {
-    modes.delete(key(message));
-    await send(message.chat.id, 'Режим словаря. Отправьте слово или используйте /translate <слово>.');
+    if (modes.size >= 10000) modes.delete(modes.keys().next().value);
+    modes.set(key(message), 'dict');
+    await send(message.chat.id, 'Режим словаря: отправленные слова ищутся в базе словаря без машинного перевода. Для автоматического перевода текста отправьте /text или используйте /translate <слово>.');
   }));
   bot.on('callback_query', guard(async query => {
     if (!query.data?.startsWith('text-report:') || !query.message) return;
@@ -90,12 +98,17 @@ function registerTextMode({ bot, translator, logReport, pool, history }) {
   }));
   return {
     handle(message) {
-      const target = modes.get(key(message));
-      if (!target) return false;
+      if (!message || typeof message.text !== 'string') return false;
+      const trimmed = message.text.trim();
+      if (!trimmed || trimmed.startsWith('/')) return false;
+      const saved = modes.get(key(message));
+      if (saved === 'dict') return false;
+      if (!/\p{L}/u.test(trimmed)) return false;
+      const target = saved === 'crh' || saved === 'ru' ? saved : detectDirection(trimmed);
       void guard(translate)(message, message.text, target);
       return true;
     }
   };
 }
 
-module.exports = { registerTextMode, HELP };
+module.exports = { registerTextMode, detectDirection, HELP };

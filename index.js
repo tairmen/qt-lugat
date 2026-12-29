@@ -443,7 +443,7 @@ bot.onText(/^\/start$/, (message) => {
     '/report <word> - report a translation issue',
     '/help - show help',
     '',
-    'You can also just send a Russian or Crimean Tatar word directly.'
+    'Just send text to translate it automatically (direction detected from script). Use /translate <word> or /dictionary for dictionary lookup.'
   ].join('\n');
   sendMessage(message.chat.id, reply);
   logChatSession(databasePool, { chatId: message.chat.id, ...getMeta(message), query: '/start', response: reply }).catch(() => {});
@@ -457,7 +457,7 @@ bot.onText(/^\/help$/, (message) => {
     '/translate alma',
     '/translate язык',
     '',
-    'Or send a word without a command.',
+    'Or just send text without a command — it will be translated automatically. For dictionary lookup use /translate <word> or switch with /dictionary.',
     '',
     'Found a wrong translation? Use /report <word>.'
   ].join('\n');

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createTextTranslator, selectGlossary } = require('../text-translator');
-const { registerTextMode } = require('../text-mode');
+const { registerTextMode, detectDirection } = require('../text-mode');
 
 const entries = [
   { word: 'яблоко', translation: 'alma', language: 'R' },
@@ -147,21 +147,46 @@ test('throws a safe error when every configured provider fails', async () => {
     error => error.name === 'Error' && /полный перевод/.test(error.message) && !error.message.includes('cut'));
 });
 
-test('Telegram mode isolates users, accepts multiline text, and restores dictionary', async () => {
+test('Telegram mode auto-translates plain text without /text, supports locking direction and dictionary opt-out', async () => {
   const commands = [];
   const messages = [];
   const requests = [];
   const bot = { onText: (regex, fn) => commands.push({ regex, fn }), on() {},
     sendMessage: async (id, text) => messages.push(text) };
   const mode = registerTextMode({ bot, translator: { translate: async input => { requests.push(input); return 'alma'; } } });
+
+  assert.equal(detectDirection('Привет!'), 'crh');
+  assert.equal(detectDirection('Salam dostum'), 'ru');
+
+  // Plain text without any /text command is auto-translated with detected direction.
+  assert.equal(mode.handle({ chat: { id: 10 }, from: { id: 2 }, text: 'Добрый день' }), true);
+  assert.equal(mode.handle({ chat: { id: 10 }, from: { id: 2 }, text: 'Men kitap oquyım.' }), true);
+  // Non-letters, empty text and commands are not auto-translated.
+  assert.equal(mode.handle({ chat: { id: 10 }, from: { id: 2 }, text: '12345 ?!' }), false);
+  assert.equal(mode.handle({ chat: { id: 10 }, from: { id: 2 }, text: '   ' }), false);
+  assert.equal(mode.handle({ chat: { id: 10 }, from: { id: 2 }, text: '/start' }), false);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests.map(r => [r.text, r.target]), [['Добрый день', 'crh'], ['Men kitap oquyım.', 'ru']]);
+
+  // Explicit command with inline text still works and locks direction.
   const message = { chat: { id: 10 }, from: { id: 1 }, text: '/text crh яблоко\nяблоко' };
   const command = commands.find(c => c.regex.test(message.text));
   await command.fn(message, message.text.match(command.regex));
-  assert.equal(requests[0].text, 'яблоко\nяблоко');
-  assert.equal(mode.handle({ ...message, from: { id: 2 }, text: 'test' }), false);
+  assert.equal(requests.at(-1).text, 'яблоко\nяблоко');
+  assert.equal(mode.handle({ ...message, from: { id: 3 }, text: 'test' }), true);
+  assert.equal(mode.handle({ ...message, text: 'Latin text locked to crh' }), true);
+
+  // /dictionary opts back into pure dictionary lookup for plain messages.
   const dictionary = commands.find(c => c.regex.test('/dictionary'));
   await dictionary.fn(message);
   assert.equal(mode.handle({ ...message, text: 'test' }), false);
+
+  // /text with no arguments returns to automatic detection.
+  const textCmd = commands.find(c => c.regex.test('/text'));
+  await textCmd.fn(message, ['/text']);
+  assert.equal(mode.handle({ ...message, text: 'test' }), true);
   assert.ok(messages.some(text => text.includes('Машинный перевод')));
 });
 
