@@ -369,10 +369,17 @@ const { createTextTranslator } = require('./text-translator');
 const { registerTextMode, HELP: textHelp } = require('./text-mode');
 const { ensureTranslationTables, createTranslationStore } = require('./translation-store');
 const translationStore = createTranslationStore(databasePool);
+const translator = createTextTranslator({ loadDictionary: loadDictionaryFromPostgres, loadContext: translationStore.context });
 const textMode = registerTextMode({
   bot, pool: databasePool, logReport, history: translationStore,
-  translator: createTextTranslator({ loadDictionary: loadDictionaryFromPostgres, loadContext: translationStore.context })
+  translator
 });
+const { registerInlineMode } = require('./inline-mode');
+registerInlineMode({
+  bot, loadDictionary: loadDictionaryFromPostgres, findMatches, buildIndex, translator
+});
+let botUsername = '';
+const inlineHelpText = () => `Inline in any chat: ${botUsername ? '@' + botUsername : '@BotUsername'} <word> (dictionary) or ai <text> (AI translation).`;
 
 async function respondWithLookup(chatId, query, meta = {}) {
   const cleanedQuery = String(query || '').trim();
@@ -432,7 +439,7 @@ function getMeta(message) {
   };
 }
 
-bot.onText(/^\/start$/, (message) => {
+bot.onText(/^\/start(?:@\w+)?(?:\s+\S+)?$/, (message) => {
   const reply = [
     'Russian -> Crimean Tatar dictionary bot.',
     'Crimean Tatar -> Russian lookup is also supported.',
@@ -443,7 +450,8 @@ bot.onText(/^\/start$/, (message) => {
     '/report <word> - report a translation issue',
     '/help - show help',
     '',
-    'Just send text to translate it automatically (direction detected from script). Use /translate <word> or /dictionary for dictionary lookup.'
+    'Just send text to translate it automatically (direction detected from script). Use /translate <word> or /dictionary for dictionary lookup.',
+    inlineHelpText()
   ].join('\n');
   sendMessage(message.chat.id, reply);
   logChatSession(databasePool, { chatId: message.chat.id, ...getMeta(message), query: '/start', response: reply }).catch(() => {});
@@ -458,6 +466,7 @@ bot.onText(/^\/help$/, (message) => {
     '/translate язык',
     '',
     'Or just send text without a command — it will be translated automatically. For dictionary lookup use /translate <word> or switch with /dictionary.',
+    inlineHelpText(),
     '',
     'Found a wrong translation? Use /report <word>.'
   ].join('\n');
@@ -539,6 +548,9 @@ async function startBot() {
   await ensureChatSessionsTable(databasePool);
   await ensureReportsTable(databasePool);
   await ensureTranslationTables(databasePool);
+  try {
+    botUsername = (await bot.getMe()).username || '';
+  } catch { botUsername = ''; }
   await bot.startPolling();
   console.log(
     `Bot is running. Every lookup reads dictionary data from PostgreSQL table ${databaseConfig.table}.`

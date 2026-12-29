@@ -1,5 +1,26 @@
 # Lugat Bot
 
+## Inline mode (in any Telegram chat)
+
+Once inline mode is enabled in @BotFather (`/setinline` → choose bot → placeholder
+e.g. `слово или ai текст`), users can invoke the bot from any chat input box without
+switching to it:
+
+- `@<bot_username> <word>` — instant **PostgreSQL dictionary** cards (exact matches
+  or close suggestions). Served from an in-memory index refreshed every 60 seconds,
+  so inline keystrokes never query Postgres per keystroke and never call AI.
+  Results are cached by Telegram for 60s (`is_personal: false`).
+- `@<bot_username> ai <text>` — **explicit AI translation** (prefix `ai` + space or
+  colon). Uses the shared translator (OpenAI → OpenCode Go fallback, glossary,
+  confirmed examples, and rate limits), auto-detects direction (Cyrillic → `crh`,
+  Latin → `ru`), and returns one card containing only the translated text.
+  AI inline calls have a 12s response cap, 10-minute result cache (200 entries),
+  per-user 10s cooldown for uncached texts, and a separate 100/day global AI inline
+  cap. Failures/rate limits return an empty result with `cache_time: 1` plus a
+  switch-to-PM button (never cached long by Telegram).
+- Empty or no-match queries show a switch-to-PM button (`/start inline`) to open the
+  bot privately. `/start` accepts an optional start parameter for this deep link.
+
 ## Text translation (experimental)
 
 Requires Node.js 18+ and `OPENAI_API_KEY` and/or `OPENCODE_API_KEY` in the ignored
